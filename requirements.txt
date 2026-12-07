@@ -1,0 +1,12 @@
+torch
+pypdfium2
+pillow
+sentence-transformers[image]>=5.4
+transformers>=4.57
+accelerate
+rich
+numpy
+packaging
+# Optional (for 4-bit quantization and Flash Attention 2 on Ampere+ GPUs):
+# bitsandbytes
+# flash-attn

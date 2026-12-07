@@ -233,7 +233,7 @@ Default query instruction:
 
 | Flag | Default | Description |
 |---|---|---|
-| `--dpi` | `50` | Render resolution (higher = sharper small text, more VRAM/tokens) |
+| `--dpi` | `150` | Render resolution (higher = sharper small text, more VRAM/tokens) |
 | `--image_format` | `png` | `png` (lossless) or `jpg` |
 | `--index_mode` | `page` | `page`, `tiles`, or `both` |
 | `--tile_rows` | `3` | Number of horizontal strips per page (tiling) |
@@ -269,7 +269,7 @@ Default query instruction:
 |---|---|---|
 | `--eval_file` | `None` | JSONL eval set (triggers evaluation mode) |
 | `--eval_generate` | off | Also run the VLM during evaluation |
-| `--eval_output` | `reportvision_eval.jsonl` | Output prefix for eval results |
+| `--eval_output` | `doclens_eval.jsonl` | Output prefix for eval results |
 | `-v, --verbose` | off | Verbose logging + retrieval panels |
 
 ---

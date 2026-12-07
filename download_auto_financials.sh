@@ -9,11 +9,11 @@ else
 fi
 
 LOG_FILE="$BASE_DIR/download_errors.log"
-USER_AGENT="FinancialRAGBot/1.0 (contact: your-email@example.com)"
-
-: > "$LOG_FILE"
+USER_AGENT="FinancialRAGBot/1.0 (contact: farid.alijani@gmail.com)"
 
 mkdir -p "$BASE_DIR/BMW" "$BASE_DIR/Tesla" "$BASE_DIR/Ford"
+
+: > "$LOG_FILE"
 
 log_error() {
 	echo "[$(date -Is)] $*" | tee -a "$LOG_FILE" >&2

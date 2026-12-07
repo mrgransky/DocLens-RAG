@@ -3,7 +3,7 @@
 # python run.py -d /scratch/project_2004072/datasets/automotive_finance -vlm "Qwen/Qwen3.8-27B" -emb "Qwen/Qwen3-VL-Embedding-8B" --dpi 200 -bs 16 -v
 
 """
-run.py — ReportVision-RAG
+run.py — DocLens-RAG
 Visual RAG for financial reports:
   PDFs -> page images (pypdfium2) -> VL embeddings -> ranking [+ optional BM25 fusion / VL reranker]
        -> top pages (images) -> VLM answer with [file, p. N] citations
@@ -76,7 +76,19 @@ ENTITY_MAP = {
 	"BMW_Annual_Report_2021.pdf": "BMW Group",
 	"BMW_Annual_Report_2022.pdf": "BMW Finance N.V. (subsidiary)",
 	"BMW_Annual_Report_2023.pdf": "BMW Finance N.V. (subsidiary)",
+	"BMW_Group_Report_2022.pdf": "BMW Group",
+	"BMW_Group_Report_2023.pdf": "BMW Group",
+	"BMW_Group_Report_2024.pdf": "BMW Group",
+	"BMW_Group_Report_2025.pdf": "BMW Group",
 }
+
+def _resolve_entity(path: str) -> Optional[str]:
+	name = os.path.basename(path)
+	if name in ENTITY_MAP:
+		return ENTITY_MAP[name]
+	if "bmw_group_report" in name.lower():
+		return "BMW Group"
+	return None
 
 DEFAULT_QUERY_INSTRUCTION = (
 	"Given a question about a company's annual report, retrieve the report pages "
@@ -131,7 +143,7 @@ def get_file_metadata(path: str) -> dict:
 		"company": company,
 		"report_year": int(m.group(0)) if m else None,
 		"document_type": "annual_report" if is_annual else "news",
-		"entity": ENTITY_MAP.get(p.name),
+		"entity": _resolve_entity(path),
 	}
 
 def atomic_write_json(obj: Any, path: str) -> None:
@@ -233,7 +245,10 @@ def render_corpus(
 				with open(manifest_path, encoding="utf-8") as f:
 					man = json.load(f)
 				if man.get("fingerprint") == fp and man.get("dpi") == dpi and \
+						man.get("image_format", "png") == image_format and \
 						all(os.path.exists(p["image_path"]) for p in man["pages"]):
+					for p in man["pages"]:
+						p["entity"] = _resolve_entity(p["source"])
 					pages.extend(man["pages"])
 					if verbose:
 						print(f"[CACHE] {os.path.basename(path)}: {len(man['pages'])} pages")
@@ -288,7 +303,7 @@ def render_corpus(
 		finally:
 			pdf.close()
 
-		atomic_write_json({"fingerprint": fp, "dpi": dpi, "pages": doc_pages}, manifest_path)
+		atomic_write_json({"fingerprint": fp, "dpi": dpi, "image_format": image_format, "pages": doc_pages}, manifest_path)
 		pages.extend(doc_pages)
 
 	# corpus summary (useful diagnostics: pages without text layer are likely scanned/image-only)
@@ -321,7 +336,7 @@ def load_page_image(page: Dict[str, Any], max_pixels: int, bbox: Optional[List[i
 def build_units(pages: List[Dict[str, Any]], index_mode: str, tile_rows: int, tile_overlap: float):
 	units = []
 	for pi, p in enumerate(pages):
-		if index_mode in ("page", "both"):
+		if index_mode in ("page", "both") or (index_mode == "tiles" and tile_rows <= 1):
 			units.append({"unit_id": f"{p['page_id']}:full", "page_idx": pi, "kind": "page", "bbox": None})
 		if index_mode in ("tiles", "both") and tile_rows > 1:
 			W, H = p["width_px"], p["height_px"]
@@ -398,6 +413,7 @@ def compute_index_key(pdfs: List[str], args) -> str:
 def embed_units(embedder, pages, units, args, emb_path: str) -> np.ndarray:
 	"""Embed index units in blocks; resumable via a partial file."""
 	partial = emb_path.replace(".npy", ".partial.npy")
+	partial_tmp = emb_path.replace(".npy", ".partial.tmp.npy")
 	done = np.load(partial) if os.path.exists(partial) else None
 	start = 0 if done is None else len(done)
 	chunks = [] if done is None else [done]
@@ -409,11 +425,14 @@ def embed_units(embedder, pages, units, args, emb_path: str) -> np.ndarray:
 		batch_units = units[s:s + block]
 		imgs = [load_page_image(pages[u["page_idx"]], args.emb_max_pixels, u["bbox"]) for u in batch_units]
 		chunks.append(st_encode(embedder, imgs, "document", args.batch_size, show_progress_bar=False))
-		np.save(partial, np.concatenate(chunks, axis=0))
+		np.save(partial_tmp, np.concatenate(chunks, axis=0))
+		os.replace(partial_tmp, partial)
 		del imgs
 
 	emb = np.concatenate(chunks, axis=0) if chunks else np.zeros((0, 1), dtype=np.float32)
-	np.save(emb_path, emb)
+	emb_tmp = emb_path.replace(".npy", ".tmp.npy")
+	np.save(emb_tmp, emb)
+	os.replace(emb_tmp, emb_path)
 	if os.path.exists(partial):
 		os.remove(partial)
 	return emb
@@ -445,13 +464,21 @@ def get_visual_index(args):
 
 	embedder = load_embedder(args.embedding_model, args.truncate_dim, args.verbose)
 
-	need = args.rebuild_index or not os.path.exists(emb_path)
-	if not need and os.path.exists(meta_path):
+	need = args.rebuild_index or not os.path.exists(emb_path) or not os.path.exists(meta_path)
+	if not need:
 		with open(meta_path) as f:
 			meta = json.load(f)
 		if meta.get("index_key") != key or meta.get("n_units") != len(units):
 			print("[WARN] Index metadata mismatch -> rebuilding.")
 			need = True
+
+	if not need:
+		embeddings = np.load(emb_path)
+		if embeddings.shape[0] != len(units):
+			print(f"[WARN] Embedding count ({embeddings.shape[0]}) != unit count ({len(units)}) -> rebuilding.")
+			need = True
+		else:
+			print(f"[CACHED] Visual index: {embeddings.shape[0]:,} units x {embeddings.shape[1]} dims")
 
 	if need:
 		if args.rebuild_index:
@@ -469,9 +496,6 @@ def get_visual_index(args):
 			"dpi": args.dpi, "emb_max_pixels": args.emb_max_pixels,
 			"tile_rows": args.tile_rows, "tile_overlap": args.tile_overlap,
 		}, meta_path)
-	else:
-		embeddings = np.load(emb_path)
-		print(f"[CACHED] Visual index: {embeddings.shape[0]:,} units x {embeddings.shape[1]} dims")
 
 	free_cuda()
 	return embedder, pages, units, embeddings
@@ -572,12 +596,6 @@ def retrieve_pages(query, embedder, embeddings, units, pages, args,
 		results.sort(key=lambda r: r["rerank_score"], reverse=True)
 
 	return results[:k]
-
-def final_score(r: Dict[str, Any]) -> float:
-	for key in ("rerank_score", "fused_score", "visual_score"):
-		if r.get(key) is not None:
-			return r[key]
-	return 0.0
 
 def show_retrieval(retrieved, pages, n_sent: Optional[int] = None, verbose: bool = False):
 	t = rich.table.Table(title="Retrieved pages", show_lines=False)
@@ -735,7 +753,7 @@ def evaluate(args, embedder, embeddings, units, pages, bm25, reranker, processor
 	print(f"[EVAL] per-question -> {base}.jsonl | summary -> {base}_summary.json")
 
 def main():
-	ap = argparse.ArgumentParser(description="ReportVision-RAG: visual RAG over financial PDFs")
+	ap = argparse.ArgumentParser(description="DocLens-RAG: visual RAG over financial PDFs")
 	ap.add_argument("--dataset_directory", "-d", type=str, required=True)
 	# models
 	ap.add_argument("--vlm_model", "-vlm", type=str, default="Qwen/Qwen3.5-0.8B")
@@ -744,7 +762,7 @@ def main():
 	ap.add_argument("--truncate_dim", type=int, default=None, help="MRL dim truncation for the embedder")
 	ap.add_argument("--query_instruction", type=str, default=DEFAULT_QUERY_INSTRUCTION, help="'none' to use model default")
 	# rendering / indexing
-	ap.add_argument("--dpi", type=int, default=50, help="DPI for PDF rendering")
+	ap.add_argument("--dpi", type=int, default=150, help="DPI for PDF rendering")
 	ap.add_argument("--image_format", choices=["png", "jpg"], default="png")
 	ap.add_argument("--index_mode", choices=["page", "tiles", "both"], default="page")
 	ap.add_argument("--tile_rows", type=int, default=3)
@@ -768,7 +786,7 @@ def main():
 	# evaluation
 	ap.add_argument("--eval_file", type=str, default=None)
 	ap.add_argument("--eval_generate", action="store_true", help="also run the VLM during evaluation")
-	ap.add_argument("--eval_output", type=str, default="reportvision_eval.jsonl")
+	ap.add_argument("--eval_output", type=str, default="doclens_eval.jsonl")
 	ap.add_argument("--verbose", "-v", action="store_true")
 	args = ap.parse_args()
 
@@ -791,7 +809,7 @@ def main():
 		return
 
 	console.print(rich.panel.Panel.fit(
-		f"ReportVision-RAG: Visual Financial Reports Assistant\n"
+		f"DocLens-RAG: Visual Financial Reports Assistant\n"
 		f"VLM:       {args.vlm_model}\n"
 		f"Embedding: {args.embedding_model}\n"
 		f"Reranker:  {args.reranker_model or '-'} | Hybrid BM25: {args.hybrid}\n"
