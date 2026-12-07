@@ -4,6 +4,8 @@
 # Roihu:
 # $ bash download_auto_financials.sh "/scratch/project_2004072/datasets/automotive_finance"
 
+# LUMI:
+# $ bash download_auto_financials.sh "/scratch/project_462001213/datasets/automotive_finance"
 
 set -uo pipefail
 
