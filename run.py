@@ -1,6 +1,15 @@
 
-# running on Roihu:
+# How to run:
+
+# Roihu:
 # python run.py -d /scratch/project_2004072/datasets/automotive_finance -vlm "Qwen/Qwen3.8-27B" -emb "Qwen/Qwen3-VL-Embedding-8B" --dpi 200 -bs 16 -v
+
+# CUDA_VISIBLE_DEVICES=0,1 python run.py -d /scratch/project_2004072/datasets/automotive_finance -vlm "Qwen/Qwen3.8-27B" -emb "Qwen/Qwen3-VL-Embedding-8B" --dpi 200 -bs 16 --hybrid -v
+
+# LUMI:
+
+# CUDA_VISIBLE_DEVICES=0,1 python run.py -d /scratch/project_462001213/datasets/automotive_finance -vlm "Qwen/Qwen3.8-27B" -emb "Qwen/Qwen3-VL-Embedding-8B" --dpi 200 -bs 16 --hybrid -v
+
 
 """
 run.py — DocLens-RAG
