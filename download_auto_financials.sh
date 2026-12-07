@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 
 # how to run;
+# local:
+# $ bash download_auto_financials.sh "/home/farid/datasets/automotive_finance"
+
 # Roihu:
 # $ bash download_auto_financials.sh "/scratch/project_2004072/datasets/automotive_finance"
 

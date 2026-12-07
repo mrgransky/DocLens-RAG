@@ -300,6 +300,24 @@ Outputs: a per-question `*.jsonl` and a `*_summary.json` (config + aggregated me
 
 ---
 
+## Stress-Test Prompts & Observed Failure Modes
+
+Benchmarked side-by-side against **DocParse-RAG** (Docling + `HierarchicalChunker` + `Qwen3-Embedding-8B`) on the 9-PDF starter corpus (**2,257 pages**, BMW Group / Ford / Tesla 2023–2025) with `Qwen/Qwen3.8-27B` (`bf16`, FlashAttention-2 on NVIDIA GH200; DocLens @ 200 DPI + `--hybrid` BM25 RRF):
+
+| Prompt | Failure Mode Tested | DocParse-RAG (Text) | **DocLens-RAG (Vision + BM25)** | Key Source Pages |
+|---|---|---|---|---|
+| *"Compare Ford's and Tesla's total revenue in 2024."* | Orphaned table caption + multi-entity retrieval | ❌ Reported Ford as **`$34,025M`** (detached Note 14 equity-method affiliate table); missed Tesla | ✅ Exact Ford consolidated **`$184,992M`** (full Note 4 page); ⚠️ also missed Tesla (5/5 pages were Ford) | Wrong: `Ford_Annual_Report_31_12_2025.pdf` p. 148 (`NOTE 14`)<br>Right: `Ford_Annual_Report_31_12_2025.pdf` p. 128 (`NOTE 4`) & `Tesla_10-K_31_12_2025.pdf` p. 53 |
+| *"What were Ford Model e's external revenues and segment EBIT/EBT in 2024?"* | Cross-year restatement + large table dilution | ⚠️ Returned 2024 report only (`$3,852M` / `$(5,076)M`, rank #6); missed 2025 restatement | ✅ Ranked both 2025 (#1) & 2024 (#2) pages and **flagged the 2024→2025 restatement** (`$3,858M` / `$(5,105)M`) | `Ford_Annual_Report_31_12_2025.pdf` p. 178 vs. `Ford_Annual_Report_31_12_2024.pdf` p. 179 |
+| *"What were BMW Group's total revenues and net profit in 2019?"* | Monolithic table chunk & kerning noise | ⚠️ Exact (`€104,210M` / `€5,022M`), but 7,214-char table chunk consumed budget (**dropped 7/8 chunks**); broken kerning (`DE L I VER I ES`) | ✅ Exact across **3 full 200-DPI pages** (`5,513 / 15,360` tok) with intact layout | `BMW_Group_Report_2023.pdf` p. 328, `BMW_Group_Report_2024.pdf` p. 425, `BMW_Group_Report_2025.pdf` p. 427 |
+| *"How many vehicles did Rivian deliver in 2024?"* / *"What was Tesla's stock price on December 31, 2025?"* | Out-of-domain & in-corpus unanswerable traps | ✅ `DATA_MISSING` on both | ✅ `DATA_MISSING` on both | *(Not present in corpus)* |
+
+**Key takeaways from these prompts:**
+1. **Orphaned table headings:** Text chunking can detach a footnote table from its note title (`Ford_Annual_Report_31_12_2025.pdf`, p. 148 `NOTE 14. EQUITY IN NET ASSETS OF AFFILIATED COMPANIES`), causing confident wrong figures; rendering the whole page preserves full context.
+2. **Restatement & budget resilience:** Large multi-year tables dilute text embeddings and starve context windows (`1/8` chunks kept), whereas page images keep predictable token footprints (~1.8k tok/page).
+3. **Shared multi-entity bottleneck:** Single-vector top-K retrieval on comparative prompts (*"Compare A and B"*) lets one entity monopolize top slots — motivating **query decomposition / entity-aware routing** as the next step.
+
+---
+
 ## Recommended Models & Hardware
 
 | Component | Small GPU (~8–16 GB) | Large GPU (24 GB+) |
@@ -335,6 +353,8 @@ Cache roots are resolved per-user via the `cache_directory` map at the top of `r
 - A **whole-page embedding is a coarse representation**; a page with several unrelated tables/charts may retrieve for the wrong reason. Use `--index_mode both` (tiles) or hybrid fusion to mitigate.
 - **Small print and footnotes** depend on render resolution and the VLM's pixel budget — relevant details can be missed if under-rendered.
 - Visual retrieval locates material but does **not guarantee exact-value accuracy**; for precise figures, combine with `--hybrid` and verify against the source page.
+- **Multi-entity comparisons** (*"Compare Ford and Tesla..."*) can be monopolized by whichever company scores highest in single-vector top-K retrieval; entity-aware query decomposition is needed to guarantee balanced evidence.
+- **Follow-up retrieval:** Chat history is passed to the VLM, not the retriever, so ambiguous follow-ups (*"What about BMW?"*) should be rewritten into standalone queries.
 - Rendering, embedding, and multi-page VLM inference are **more compute- and storage-intensive** than text RAG. Caching and pixel budgets matter as the corpus grows.
 
 ---
