@@ -72,11 +72,24 @@ if not getattr(Normalize, "_rogue_kwargs_patched", False):
 	Normalize.__init__ = _patched_norm_init
 	Normalize._rogue_kwargs_patched = True
 
-cache_directory = {
-	"farid": "/home/farid/datasets/models",
-	"alijanif": "/scratch/project_2004072/models",
-	"ubuntu": "/media/volume/models",
-}
+def get_cache_directory() -> str:
+	"""Resolve model/index cache directory across local, LUMI, Roihu, and VM hosts."""
+	env_override = os.getenv("MODEL_CACHE_DIR")
+	if env_override:
+		return env_override
+	user = os.getenv("USER", "")
+	if user == "farid":
+		return "/home/farid/datasets/models"
+	# Distinguish HPC clusters by writable project scratch (LUMI compute nodes are nid*, login uan*)
+	if os.path.isdir("/scratch/project_462001213") and os.access("/scratch/project_462001213", os.W_OK):
+		return "/scratch/project_462001213/models"
+	if os.path.isdir("/scratch/project_2004072") and os.access("/scratch/project_2004072", os.W_OK):
+		return "/scratch/project_2004072/models"
+	if user == "ubuntu":
+		return "/media/volume/models"
+	return os.getcwd()
+
+cache_directory = get_cache_directory()
 console = rich.console.Console()
 
 MAX_HISTORY_TURNS = 5
@@ -132,7 +145,7 @@ EVIDENCE AND ACCURACY RULES
 """
 
 def get_user_cache_dir() -> str:
-	return cache_directory.get(os.getenv("USER"), os.getcwd())
+	return cache_directory
 
 def get_file_metadata(path: str) -> dict:
 	p = pathlib.Path(path)
